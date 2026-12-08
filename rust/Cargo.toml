@@ -25,7 +25,7 @@ download-bridgestan-src = ["dep:ureq", "dep:tar", "dep:flate2", "dep:dirs"]
 bindgen = "0.73.2"
 
 [dev-dependencies]
-approx = "0.5.1"
+approx = "0.7.0"
 rand = "0.10.0"
 env_logger = "0.11"
 
