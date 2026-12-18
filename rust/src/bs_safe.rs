@@ -1,5 +1,6 @@
 use crate::VERSION;
 use crate::ffi;
+
 use std::borrow::Borrow;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
@@ -53,14 +54,9 @@ impl StanLibrary {
     /// Since the call is protected by a mutex internally, it does not
     /// need to be thread safe.
     pub unsafe fn set_print_callback(&mut self, callback: StanPrintCallback) -> Result<()> {
-        let mut err = ErrorMsg::new(self);
+        let mut err = Error::new(self);
         let rc = unsafe { self.lib.bs_set_print_callback(Some(callback), err.as_ptr()) };
-
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(BridgeStanError::SetCallbackFailed(err.message()))
-        }
+        Ok(err.check_rc(rc)?)
     }
 
     /// Unload the Stan library.
@@ -97,18 +93,25 @@ pub enum BridgeStanError {
     /// Stan returned a string that couldn't be decoded using UTF8.
     #[error("Failed to decode string to UTF8")]
     InvalidString(#[from] Utf8Error),
-    /// The model could not be instantiated, possibly because if incorrect data.
-    #[error("Failed to construct model: {0}")]
-    ConstructFailed(String),
-    /// Stan returned an error while computing the density.
+
     #[error("Failed during evaluation: {0}")]
-    EvaluationFailed(String),
-    /// Setting a print-callback failed.
-    #[error("Failed to set a print-callback: {0}")]
-    SetCallbackFailed(String),
+    Failed(String),
+
+    #[error("Rejected this evaluation: {0}")]
+    Rejection(String),
+
+    #[error("Invalid configuration: {0}")]
+    InvalidConfig(String),
+
+    #[error(
+        "BridgeStan signaled an error but failed to provide any additional information; this is most likely a bug!"
+    )]
+    UnknownError,
+
     /// Compilation of the Stan model shared object failed.
     #[error("Failed to compile Stan model: {0}")]
     ModelCompilingFailed(String),
+
     /// Downloading BridgeStan's C++ source code from GitHub failed.
     #[error("Failed to download BridgeStan {VERSION} from github.com: {0}")]
     DownloadFailed(String),
@@ -185,7 +188,7 @@ impl<T: Borrow<StanLibrary>> Drop for Rng<T> {
 
 impl<T: Borrow<StanLibrary>> Rng<T> {
     pub fn new(lib: T, seed: u32) -> Result<Self> {
-        let mut err = ErrorMsg::new(lib.borrow());
+        let mut err = Error::new(lib.borrow());
         let rng = unsafe {
             lib.borrow()
                 .lib
@@ -195,47 +198,59 @@ impl<T: Borrow<StanLibrary>> Rng<T> {
             drop(err);
             Ok(Self { rng, lib })
         } else {
-            Err(BridgeStanError::ConstructFailed(err.message()))
+            Err(err.into())
         }
     }
 }
 
-struct ErrorMsg<'lib> {
-    msg: *mut c_char,
+struct Error<'lib> {
+    ptr: *mut ffi::bs_error,
     lib: &'lib StanLibrary,
 }
 
-impl Drop for ErrorMsg<'_> {
+impl Drop for Error<'_> {
     fn drop(&mut self) {
-        if !self.msg.is_null() {
-            unsafe { self.lib.lib.bs_free_error_msg(self.msg) };
+        if !self.ptr.is_null() {
+            unsafe { self.lib.lib.bs_free_error(self.ptr) };
         }
     }
 }
 
-impl<'lib> ErrorMsg<'lib> {
+impl<'lib> Error<'lib> {
     fn new(lib: &'lib StanLibrary) -> Self {
         Self {
-            msg: std::ptr::null_mut(),
+            ptr: std::ptr::null_mut(),
             lib,
         }
     }
 
-    fn as_ptr(&mut self) -> *mut *mut c_char {
-        &mut self.msg
+    fn as_ptr(&mut self) -> *mut *mut ffi::bs_error {
+        &mut self.ptr
     }
 
-    /// Return the error message as a String.
-    ///
-    /// *Panics* if there was no error message.
-    fn message(&self) -> String {
-        NonNull::new(self.msg)
-            .map(|msg| {
-                unsafe { CStr::from_ptr(msg.as_ptr()) }
-                    .to_string_lossy()
-                    .to_string()
-            })
-            .expect("Stan returned an error but no error message")
+    fn check_rc(self, rc: i32) -> std::result::Result<(), Self> {
+        if rc == 0 { Ok(()) } else { Err(self) }
+    }
+}
+
+impl<'a> From<Error<'a>> for BridgeStanError {
+    fn from(val: Error<'a>) -> Self {
+        match NonNull::new(val.ptr) {
+            Some(ptr) => {
+                let message =
+                    unsafe { CStr::from_ptr(val.lib.lib.bs_get_error_message(ptr.as_ptr())) }
+                        .to_string_lossy()
+                        .to_string();
+
+                let type_ = unsafe { (val.lib.lib.bs_get_error_type)(ptr.as_ptr()) };
+                match type_ {
+                    ffi::BridgeStanErrorType::generic => BridgeStanError::Failed(message),
+                    ffi::BridgeStanErrorType::rejection => BridgeStanError::Rejection(message),
+                    ffi::BridgeStanErrorType::config => BridgeStanError::InvalidConfig(message),
+                }
+            }
+            _ => BridgeStanError::UnknownError,
+        }
     }
 }
 
@@ -250,7 +265,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
     /// or empty for no data. The seed is used if the model has RNG functions in
     /// the `transformed data` section.
     pub fn new<D: AsRef<CStr>>(lib: T, data: Option<D>, seed: u32) -> Result<Self> {
-        let mut err = ErrorMsg::new(lib.borrow());
+        let mut err = Error::new(lib.borrow());
 
         let data_ptr = data
             .as_ref()
@@ -278,7 +293,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
                 Ok(model)
             }
         } else {
-            Err(BridgeStanError::ConstructFailed(err.message()))
+            Err(err.into())
         }
     }
 
@@ -388,7 +403,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
         );
         let mut val = 0.0;
 
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_log_density(
                 self.model.as_ptr(),
@@ -399,12 +414,8 @@ impl<T: Borrow<StanLibrary>> Model<T> {
                 err.as_ptr(),
             )
         };
-
-        if rc == 0 {
-            Ok(val)
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        err.check_rc(rc)?;
+        Ok(val)
     }
 
     /// Compute the log of the prior times likelihood density and its gradient
@@ -438,7 +449,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
 
         let mut val = 0.0;
 
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_log_density_gradient(
                 self.model.as_ptr(),
@@ -451,11 +462,8 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             )
         };
 
-        if rc == 0 {
-            Ok(val)
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        err.check_rc(rc)?;
+        Ok(val)
     }
 
     /// Compute the log of the prior times likelihood density and its gradient and hessian.
@@ -498,7 +506,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
 
         let mut val = 0.0;
 
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_log_density_hessian(
                 self.model.as_ptr(),
@@ -512,11 +520,8 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             )
         };
 
-        if rc == 0 {
-            Ok(val)
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        err.check_rc(rc)?;
+        Ok(val)
     }
 
     /// Compute the log of the prior times likelihood density the product of
@@ -558,7 +563,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
 
         let mut val = 0.0;
 
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_log_density_hessian_vector_product(
                 self.model.as_ptr(),
@@ -572,11 +577,8 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             )
         };
 
-        if rc == 0 {
-            Ok(val)
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        err.check_rc(rc)?;
+        Ok(val)
     }
 
     /// Map a point in unconstrained parameter space to the constrained space.
@@ -626,7 +628,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             );
         }
 
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_param_constrain(
                 self.model.as_ptr(),
@@ -639,11 +641,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             )
         };
 
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        Ok(err.check_rc(rc)?)
     }
 
     /// Map a point in constrained parameter space to the unconstrained space.
@@ -658,7 +656,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             self.param_num(false, false),
             "Argument 'out' must be the same size as the number of parameters!"
         );
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_param_unconstrain(
                 self.model.as_ptr(),
@@ -667,11 +665,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
                 err.as_ptr(),
             )
         };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        Ok(err.check_rc(rc)?)
     }
 
     /// Map a constrained point in json format to the unconstrained space.
@@ -690,7 +684,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             self.param_unc_num(),
             "Argument 'theta_unc' must be the same size as the number of parameters!"
         );
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_param_unconstrain_json(
                 self.model.as_ptr(),
@@ -699,11 +693,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
                 err.as_ptr(),
             )
         };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        Ok(err.check_rc(rc)?)
     }
 
     /// Initialize a point in the unconstrained space, using the specified values
@@ -729,7 +719,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
             self.param_unc_num(),
             "Argument 'theta_unc' must be the same size as the number of parameters!"
         );
-        let mut err = ErrorMsg::new(self.lib.borrow());
+        let mut err = Error::new(self.lib.borrow());
         let rc = unsafe {
             self.ffi_lib().bs_param_initialize(
                 self.model.as_ptr(),
@@ -742,11 +732,7 @@ impl<T: Borrow<StanLibrary>> Model<T> {
                 err.as_ptr(),
             )
         };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(BridgeStanError::EvaluationFailed(err.message()))
-        }
+        Ok(err.check_rc(rc)?)
     }
 }
 
