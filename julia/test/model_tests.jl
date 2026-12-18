@@ -9,7 +9,7 @@ macro test_throw_string(s, ex)
     if VERSION >= v"1.8"
         return :(Test.@test_throws $(esc(s)) $(esc(ex)))
     else
-        return :(Test.@test_throws $(esc(ErrorException)) $(esc(ex)))
+        return :(Test.@test_throws $(esc(RejectedError)) $(esc(ex)))
     end
 end
 
@@ -293,7 +293,7 @@ end
     scratch_wrong = zeros(10)
     @test_throws DimensionMismatch BridgeStan.param_initialize!(model, rng, scratch_wrong)
 
-    @test_throws ErrorException BridgeStan.param_initialize(
+    @test_throws RejectedError BridgeStan.param_initialize(
         model,
         rng,
         "{\"sigma\":-1}";
