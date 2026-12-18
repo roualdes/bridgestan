@@ -100,6 +100,7 @@ param_unconstrain_json!
 param_initialize!
 StanRNG
 new_rng
+RejectedError
 ```
 
 ### Compilation utilities

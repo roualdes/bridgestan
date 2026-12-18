@@ -67,15 +67,14 @@ mutable struct StanModel
 
         lib = dlopen(lib)
 
-        err = Ref{Cstring}()
+        err = Ref{Ptr{Cvoid}}(C_NULL)
         stanmodel = @ccall $(dlsym(lib, :bs_model_construct))(
             data::Cstring,
             seed::UInt32,
-            err::Ref{Cstring},
+            err::Ref{Ptr{Cvoid}},
         )::Ptr{StanModelStruct}
-        if stanmodel == C_NULL
-            error(handle_error(lib, err, "bs_model_construct"))
-        end
+        raise_for_error(lib, Int32(stanmodel == C_NULL), err)
+
 
         # compute now to avoid re-computing in bounds checks later
         param_unc_num =
@@ -111,16 +110,14 @@ mutable struct StanRNG
     function StanRNG(sm::StanModel, seed)
         seed = convert(UInt32, seed)
 
-        err = Ref{Cstring}()
+        err = Ref{Ptr{Cvoid}}(C_NULL)
 
         ptr = @ccall $(dlsym(sm.lib, :bs_rng_construct))(
             seed::UInt32,
-            err::Ref{Cstring},
+            err::Ref{Ptr{Cvoid}},
         )::Ptr{StanRNGStruct}
 
-        if ptr == C_NULL
-            error(handle_error(sm.lib, err, "bs_rng_construct"))
-        end
+        raise_for_error(sm.lib, Int32(ptr == C_NULL), err)
 
         stanrng = new(sm.lib, ptr, seed)
 
@@ -296,7 +293,7 @@ function param_constrain!(
         rng_ptr = rng.ptr
     end
 
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_param_constrain))(
         sm.stanmodel::Ptr{StanModelStruct},
         include_tp::Bool,
@@ -304,11 +301,10 @@ function param_constrain!(
         theta_unc::Ref{Cdouble},
         out::Ref{Cdouble},
         rng_ptr::Ptr{StanRNGStruct},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "param_constrain"))
-    end
+    raise_for_error(sm.lib, rc, err)
+
     out
 end
 
@@ -368,16 +364,14 @@ function param_unconstrain!(sm::StanModel, theta::Vector{Float64}, out::Vector{F
             ),
         )
     end
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_param_unconstrain))(
         sm.stanmodel::Ptr{StanModelStruct},
         theta::Ref{Cdouble},
         out::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "param_unconstrain"))
-    end
+    raise_for_error(sm.lib, rc, err)
     out
 end
 
@@ -420,16 +414,14 @@ function param_unconstrain_json!(sm::StanModel, theta::String, out::Vector{Float
         )
     end
 
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_param_unconstrain_json))(
         sm.stanmodel::Ptr{StanModelStruct},
         theta::Cstring,
         out::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "param_unconstrain_json"))
-    end
+    raise_for_error(sm.lib, rc, err)
     out
 end
 
@@ -482,7 +474,7 @@ function param_initialize!(
         )
     end
 
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_param_initialize))(
         sm.stanmodel::Ptr{StanModelStruct},
         theta::Cstring,
@@ -491,11 +483,9 @@ function param_initialize!(
         max_tries::Cint,
         jacobian::Bool,
         out::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "param_initialize"))
-    end
+    raise_for_error(sm.lib, rc, err)
     out
 end
 
@@ -550,18 +540,16 @@ function log_density(
     jacobian::Bool = true,
 )
     lp = Ref(0.0)
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_log_density))(
         sm.stanmodel::Ptr{StanModelStruct},
         propto::Bool,
         jacobian::Bool,
         q::Ref{Cdouble},
         lp::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "log_density"))
-    end
+    raise_for_error(sm.lib, rc, err)
     lp[]
 end
 
@@ -596,7 +584,7 @@ function log_density_gradient!(
         )
     end
     lp = Ref(0.0)
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_log_density_gradient))(
         sm.stanmodel::Ptr{StanModelStruct},
         propto::Bool,
@@ -604,11 +592,9 @@ function log_density_gradient!(
         q::Ref{Cdouble},
         lp::Ref{Cdouble},
         out::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "log_density_gradient"))
-    end
+    raise_for_error(sm.lib, rc, err)
     (lp[], out)
 end
 
@@ -673,7 +659,7 @@ function log_density_hessian!(
         )
     end
     lp = Ref(0.0)
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_log_density_hessian))(
         sm.stanmodel::Ptr{StanModelStruct},
         propto::Bool,
@@ -682,11 +668,9 @@ function log_density_hessian!(
         lp::Ref{Cdouble},
         out_grad::Ref{Cdouble},
         out_hess::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "log_density_hessian"))
-    end
+    raise_for_error(sm.lib, rc, err)
     (lp[], out_grad, reshape(out_hess, (dims, dims)))
 end
 
@@ -750,7 +734,7 @@ function log_density_hessian_vector_product!(
         )
     end
     lp = Ref(0.0)
-    err = Ref{Cstring}()
+    err = Ref{Ptr{Cvoid}}(C_NULL)
     rc = @ccall $(dlsym(sm.lib, :bs_log_density_hessian_vector_product))(
         sm.stanmodel::Ptr{StanModelStruct},
         propto::Bool,
@@ -759,11 +743,9 @@ function log_density_hessian_vector_product!(
         v::Ref{Cdouble},
         lp::Ref{Cdouble},
         out::Ref{Cdouble},
-        err::Ref{Cstring},
+        err::Ref{Ptr{Cvoid}},
     )::Cint
-    if rc != 0
-        error(handle_error(sm.lib, err, "log_density_hessian_vector_product"))
-    end
+    raise_for_error(sm.lib, rc, err)
     (lp[], out)
 end
 
@@ -792,16 +774,29 @@ function log_density_hessian_vector_product(
 end
 
 """
-    handle_error(lib::Ptr{Nothing}, err::Ref{Cstring}, method::String)
+    RejectedError(msg)
 
-Retrieves the error message allocated in C++ and frees it before returning a copy.
+Exception signaling a rejection in the Stan code. These are non-fatal and the operation can be retried with different values.
 """
-function handle_error(lib::Ptr{Nothing}, err::Ref{Cstring}, method::String)
-    if err[] == C_NULL
-        return "Unknown error in $method."
-    else
-        s = string(unsafe_string(err[]))
-        @ccall $(dlsym(lib, "bs_free_error_msg"))(err[]::Cstring)::Cvoid
-        return s
+struct RejectedError <: Exception
+    msg::String
+end
+
+Base.showerror(io::IO, e::RejectedError) = print(io, "RejectedError: ", e.msg)
+
+const exceptions = [ErrorException, RejectedError, ArgumentError]
+
+function raise_for_error(lib::Ptr{Nothing}, return_code::Cint, err::Ref{Ptr{Cvoid}})
+    if return_code != 0
+        if err[] == C_NULL
+            error("Unknown error, function returned code $return_code")
+        end
+        msg = unsafe_string(
+            @ccall $(dlsym(lib, :bs_get_error_message))(err[]::Ptr{Cvoid})::Cstring
+        )
+        type = @ccall $(dlsym(lib, :bs_get_error_type))(err[]::Ptr{Cvoid})::Cint
+        @ccall $(dlsym(lib, :bs_free_error))(err[]::Ptr{Cvoid})::Cvoid
+        exn = exceptions[type+1]
+        throw(exn(msg))
     end
 end

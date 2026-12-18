@@ -14,8 +14,8 @@ fn throw_data() {
         panic!("throw_data model should not successfully be created.");
     };
 
-    let BridgeStanError::ConstructFailed(msg) = err else {
-        panic!("Creating throw_data model return an unexpected error");
+    let BridgeStanError::Rejection(msg) = err else {
+        panic!("Creating throw_data model return an unexpected error {err}");
     };
     assert!(msg.contains("find this text: datafails"));
 }
@@ -209,7 +209,7 @@ fn test_params() {
         true,
         &mut theta_unc,
     );
-    assert!(matches!(bad, Err(BridgeStanError::EvaluationFailed(_))));
+    assert!(matches!(bad, Err(BridgeStanError::Rejection(_))));
 }
 
 #[cfg(feature = "download-bridgestan-src")]

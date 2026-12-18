@@ -3,7 +3,7 @@
 #include "rng.hpp"
 #include "callback_stream.hpp"
 #include "version.hpp"
-#include "util.hpp"
+#include "errors.hpp"
 
 #include "bridgestanR.cpp"
 
@@ -14,14 +14,22 @@ const int bs_minor_version = BRIDGESTAN_MINOR;
 const int bs_patch_version = BRIDGESTAN_PATCH;
 
 bs_model* bs_model_construct(const char* data, unsigned int seed,
-                             char** error_msg) {
-  return handle_errors("construct", error_msg,
+                             bs_error** err) {
+  return handle_errors("construct", err,
                        [&]() { return new bs_model(data, seed); });
 }
 
 void bs_model_destruct(bs_model* m) { delete (m); }
 
-void bs_free_error_msg(char* error_msg) { free(error_msg); }
+const char* bs_get_error_message(const bs_error* err) {
+  return err->msg_.get();
+}
+
+BridgeStanErrorType bs_get_error_type(const bs_error* err) {
+  return err->type_;
+}
+
+void bs_free_error(bs_error* error) { delete (error); }
 
 const char* bs_name(const bs_model* m) { return m->name(); }
 
@@ -44,8 +52,8 @@ int bs_param_unc_num(const bs_model* m) { return m->param_unc_num(); }
 
 int bs_param_constrain(const bs_model* m, bool include_tp, bool include_gq,
                        const double* theta_unc, double* theta, bs_rng* rng,
-                       char** error_msg) {
-  return handle_errors("param_constrain", error_msg, [&]() {
+                       bs_error** err) {
+  return handle_errors("param_constrain", err, [&]() {
     if (rng == nullptr) {
       // If RNG is not provided (e.g., we are not using include_gq), use a dummy
       // RNG.
@@ -63,16 +71,16 @@ int bs_param_constrain(const bs_model* m, bool include_tp, bool include_gq,
 }
 
 int bs_param_unconstrain(const bs_model* m, const double* theta,
-                         double* theta_unc, char** error_msg) {
-  return handle_errors("param_unconstrain", error_msg, [&]() {
+                         double* theta_unc, bs_error** err) {
+  return handle_errors("param_unconstrain", err, [&]() {
     m->param_unconstrain(theta, theta_unc);
     return 0;
   });
 }
 
 int bs_param_unconstrain_json(const bs_model* m, const char* json,
-                              double* theta_unc, char** error_msg) {
-  return handle_errors("param_unconstrain_json", error_msg, [&]() {
+                              double* theta_unc, bs_error** err) {
+  return handle_errors("param_unconstrain_json", err, [&]() {
     m->param_unconstrain_json(json, theta_unc);
     return 0;
   });
@@ -80,8 +88,8 @@ int bs_param_unconstrain_json(const bs_model* m, const char* json,
 
 int bs_param_initialize(const bs_model* m, const char* json, bs_rng* rng,
                         double init_radius, int max_tries, bool jacobian,
-                        double* theta_unc, char** error_msg) {
-  return handle_errors("param_initialize", error_msg, [&]() {
+                        double* theta_unc, bs_error** err) {
+  return handle_errors("param_initialize", err, [&]() {
     m->param_initialize(json, rng->rng_, init_radius, max_tries, jacobian,
                         theta_unc);
     return 0;
@@ -89,8 +97,8 @@ int bs_param_initialize(const bs_model* m, const char* json, bs_rng* rng,
 }
 
 int bs_log_density(const bs_model* m, bool propto, bool jacobian,
-                   const double* theta_unc, double* val, char** error_msg) {
-  return handle_errors("log_density", error_msg, [&]() {
+                   const double* theta_unc, double* val, bs_error** err) {
+  return handle_errors("log_density", err, [&]() {
     m->log_density(propto, jacobian, theta_unc, val);
     return 0;
   });
@@ -98,8 +106,8 @@ int bs_log_density(const bs_model* m, bool propto, bool jacobian,
 
 int bs_log_density_gradient(const bs_model* m, bool propto, bool jacobian,
                             const double* theta_unc, double* val, double* grad,
-                            char** error_msg) {
-  return handle_errors("log_density_gradient", error_msg, [&]() {
+                            bs_error** err) {
+  return handle_errors("log_density_gradient", err, [&]() {
     m->log_density_gradient(propto, jacobian, theta_unc, val, grad);
     return 0;
   });
@@ -107,8 +115,8 @@ int bs_log_density_gradient(const bs_model* m, bool propto, bool jacobian,
 
 int bs_log_density_hessian(const bs_model* m, bool propto, bool jacobian,
                            const double* theta_unc, double* val, double* grad,
-                           double* hessian, char** error_msg) {
-  return handle_errors("log_density_hessian", error_msg, [&]() {
+                           double* hessian, bs_error** err) {
+  return handle_errors("log_density_hessian", err, [&]() {
     m->log_density_hessian(propto, jacobian, theta_unc, val, grad, hessian);
     return 0;
   });
@@ -118,16 +126,16 @@ int bs_log_density_hessian_vector_product(const bs_model* m, bool propto,
                                           bool jacobian,
                                           const double* theta_unc,
                                           const double* v, double* val,
-                                          double* Hvp, char** error_msg) {
-  return handle_errors("log_density_hessian_vector_product", error_msg, [&]() {
+                                          double* Hvp, bs_error** err) {
+  return handle_errors("log_density_hessian_vector_product", err, [&]() {
     m->log_density_hessian_vector_product(propto, jacobian, theta_unc, v, val,
                                           Hvp);
     return 0;
   });
 }
 
-bs_rng* bs_rng_construct(unsigned int seed, char** error_msg) {
-  return handle_errors("construct_rng", error_msg,
+bs_rng* bs_rng_construct(unsigned int seed, bs_error** err) {
+  return handle_errors("construct_rng", err,
                        [&]() { return new bs_rng(seed); });
 }
 
@@ -137,8 +145,8 @@ void bs_rng_destruct(bs_rng* rng) { delete (rng); }
 // TODO(bmw): Next major version, move inside of the model object
 std::ostream* outstream = &std::cout;
 
-int bs_set_print_callback(STREAM_CALLBACK callback, char** error_msg) {
-  return handle_errors("set_print_callback", error_msg, [&]() {
+int bs_set_print_callback(STREAM_CALLBACK callback, bs_error** err) {
+  return handle_errors("set_print_callback", err, [&]() {
     std::ostream* old_outstream = outstream;
 
     if (callback == nullptr) {

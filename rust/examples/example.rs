@@ -41,7 +41,7 @@ fn main() {
 
     let model = match Model::new(&lib, Some(data), seed) {
         Ok(model) => model,
-        Err(BridgeStanError::ConstructFailed(msg)) => {
+        Err(BridgeStanError::Failed(msg) | BridgeStanError::InvalidConfig(msg)) => {
             panic!("Model initialization failed. Error message from Stan was {msg}")
         }
         Err(e) => {
