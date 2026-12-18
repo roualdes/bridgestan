@@ -13,12 +13,12 @@ int main(int argc, char** argv) {
   }
 
   // this could potentially error, and we may get information back about why.
-  char* err;
+  bs_error* err;
   bs_model* model = bs_model_construct(data, 123, &err);
   if (!model) {
     if (err) {
-      fprintf(stderr, "Error: %s\n", err);
-      bs_free_error_msg(err);
+      fprintf(stderr, "Error: %s\n", bs_get_error_message(err));
+      bs_free_error(err);
     }
     return 1;
   }

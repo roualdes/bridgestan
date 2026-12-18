@@ -70,7 +70,7 @@ inline std::unique_ptr<stan::io::var_context> load_json(const char* data) {
       if (stan::io::ends_with(".json", data_str)) {
         std::ifstream in(data_str);
         if (!in.good())
-          throw std::runtime_error("Cannot read input file: " + data_str);
+          throw stan::json::json_error("Cannot read input file: " + data_str);
         return std::make_unique<stan::json::json_data>(in);
       } else {
         std::istringstream json(data_str);

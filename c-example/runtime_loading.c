@@ -56,15 +56,16 @@ int main(int argc, char** argv) {
   // definitions. We could also write out the types and not include bridgestan.h
   typeof(&bs_model_construct) bs_model_construct
       = dlsym(handle, "bs_model_construct");
-  typeof(&bs_free_error_msg) bs_free_error_msg
-      = dlsym(handle, "bs_free_error_msg");
+  typeof(&bs_get_error_message) bs_get_error_message
+      = dlsym(handle, "bs_get_error_message");
+  typeof(&bs_free_error) bs_free_error = dlsym(handle, "bs_free_error");
   typeof(&bs_model_destruct) bs_model_destruct
       = dlsym(handle, "bs_model_destruct");
   typeof(&bs_name) bs_name = dlsym(handle, "bs_name");
   typeof(&bs_param_num) bs_param_num = dlsym(handle, "bs_param_num");
 
-  if (!bs_model_construct || !bs_free_error_msg || !bs_model_destruct
-      || !bs_name || !bs_param_num) {
+  if (!bs_model_construct || !bs_free_error || !bs_model_destruct || !bs_name
+      || !bs_param_num) {
     fprintf(stderr, "Error: %s\n", dlerror());
     return 1;
   }
@@ -72,12 +73,12 @@ int main(int argc, char** argv) {
   // from here on, the code is exactly the same as example.c
 
   // this could potentially error, and we may get information back about why.
-  char* err;
+  bs_error* err;
   bs_model* model = bs_model_construct(data, 123, &err);
   if (!model) {
     if (err) {
-      fprintf(stderr, "Error: %s\n", err);
-      bs_free_error_msg(err);
+      fprintf(stderr, "Error: %s\n", bs_get_error_message(err));
+      bs_free_error(err);
     }
     return 1;
   }

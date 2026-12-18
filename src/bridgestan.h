@@ -3,18 +3,7 @@
 
 /// \file bridgestan.h
 
-#ifdef __cplusplus
-#include <cstddef>  // for size_t
-class bs_model;
-class bs_rng;
-extern "C" {
-#else
-#include <stddef.h>   // for size_t
-#include <stdbool.h>  // for bool
-typedef struct bs_model bs_model;  ///< Opaque type for model
-typedef struct bs_rng bs_rng;      ///< Opaque type for RNG
-
-#endif
+#include "bridgestan_types.h"
 
 // Macros to control visibility of symbols in the shared library.
 #if defined _WIN32 || defined __MINGW32__
@@ -25,6 +14,10 @@ typedef struct bs_rng bs_rng;      ///< Opaque type for RNG
 #endif
 #else
 #define BS_PUBLIC __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
 #endif
 
 /**
@@ -50,14 +43,14 @@ BS_PUBLIC extern const int bs_patch_version;
  * @param[in] seed seed for PRNG used during model construction.
  * This PRNG is used for RNG functions in the `transformed data`
  * block of the model, and then discarded.
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return pointer to constructed model or `nullptr` if construction
  * fails
  */
 BS_PUBLIC bs_model* bs_model_construct(const char* data, unsigned int seed,
-                                       char** error_msg);
+                                       bs_error** err);
 
 /**
  * Destroy the model.
@@ -67,11 +60,29 @@ BS_PUBLIC bs_model* bs_model_construct(const char* data, unsigned int seed,
 BS_PUBLIC void bs_model_destruct(bs_model* m);
 
 /**
+ * Get the error message from an error object.
+ *
+ * @param[in] err The error object.
+ * @return The error message. Will be freed when the error object is freed, so
+ * copy it if you need it later.
+ */
+BS_PUBLIC const char* bs_get_error_message(const bs_error* err);
+
+/**
+ * Get the type of error.
+ *
+ * @param[in] err The error object.
+ * @return The type of error. This is intended to provide more information about
+ * the kind of error, allowing for more specific handling.
+ */
+BS_PUBLIC BridgeStanErrorType bs_get_error_type(const bs_error* err);
+
+/**
  * Free the error messages created by other methods.
  *
- * @param[in] error_msg pointer to error message
+ * @param[in] error pointer to error struct
  */
-BS_PUBLIC void bs_free_error_msg(char* error_msg);
+BS_PUBLIC void bs_free_error(bs_error* error);
 
 /**
  * Return the name of the specified model as a C-style string.
@@ -176,15 +187,15 @@ BS_PUBLIC int bs_param_unc_num(const bs_model* m);
  * @param[in] rng pointer to pseudorandom number generator, should be created
  * by bs_rng_construct(). This is only required when `include_gq` is `true`,
  * otherwise it can be null.
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
  */
 BS_PUBLIC int bs_param_constrain(const bs_model* m, bool include_tp,
                                  bool include_gq, const double* theta_unc,
-                                 double* theta, bs_rng* rng, char** error_msg);
+                                 double* theta, bs_rng* rng, bs_error** err);
 
 /**
  * Set the sequence of unconstrained parameters based on the
@@ -196,14 +207,14 @@ BS_PUBLIC int bs_param_constrain(const bs_model* m, bool include_tp,
  * @param[in] m pointer to model structure
  * @param[in] theta sequence of constrained parameters
  * @param[out] theta_unc sequence of unconstrained parameters
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
  */
 BS_PUBLIC int bs_param_unconstrain(const bs_model* m, const double* theta,
-                                   double* theta_unc, char** error_msg);
+                                   double* theta_unc, bs_error** err);
 
 /**
  * Set the sequence of unconstrained parameters based on the JSON
@@ -216,14 +227,14 @@ BS_PUBLIC int bs_param_unconstrain(const bs_model* m, const double* theta,
  * @param[in] m pointer to model structure
  * @param[in] json JSON-encoded constrained parameters
  * @param[out] theta_unc sequence of unconstrained parameters
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
  */
 BS_PUBLIC int bs_param_unconstrain_json(const bs_model* m, const char* json,
-                                        double* theta_unc, char** error_msg);
+                                        double* theta_unc, bs_error** err);
 
 /**
  * Similar to \link bs_param_unconstrain_json() \endlink, but specifically
@@ -248,8 +259,8 @@ BS_PUBLIC int bs_param_unconstrain_json(const bs_model* m, const char* json,
  * @param[in] jacobian whether to use the jacobian when calculating if the log
  * density is finite.
  * @param[out] theta_unc sequence of unconstrained parameters
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code or if the initialization failed to find a value
@@ -258,7 +269,7 @@ BS_PUBLIC int bs_param_unconstrain_json(const bs_model* m, const char* json,
 BS_PUBLIC int bs_param_initialize(const bs_model* m, const char* json,
                                   bs_rng* rng, double init_radius,
                                   int max_tries, bool jacobian,
-                                  double* theta_unc, char** error_msg);
+                                  double* theta_unc, bs_error** err);
 
 /**
  * Set the log density of the specified parameters, dropping
@@ -272,15 +283,15 @@ BS_PUBLIC int bs_param_initialize(const bs_model* m, const char* json,
  * @param[in] jacobian `true` to include change-of-variables terms
  * @param[in] theta_unc unconstrained parameters
  * @param[out] lp log density to be set
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
  */
 BS_PUBLIC int bs_log_density(const bs_model* m, bool propto, bool jacobian,
                              const double* theta_unc, double* lp,
-                             char** error_msg);
+                             bs_error** err);
 
 /**
  * Set the log density and gradient of the specified parameters,
@@ -298,8 +309,8 @@ BS_PUBLIC int bs_log_density(const bs_model* m, bool propto, bool jacobian,
  * @param[in] theta_unc unconstrained parameters
  * @param[out] val log density to be set
  * @param[out] grad gradient to set
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
@@ -307,7 +318,7 @@ BS_PUBLIC int bs_log_density(const bs_model* m, bool propto, bool jacobian,
 BS_PUBLIC int bs_log_density_gradient(const bs_model* m, bool propto,
                                       bool jacobian, const double* theta_unc,
                                       double* val, double* grad,
-                                      char** error_msg);
+                                      bs_error** err);
 
 /**
  * Set the log density, gradient, and Hessian of the specified parameters,
@@ -331,8 +342,8 @@ BS_PUBLIC int bs_log_density_gradient(const bs_model* m, bool propto,
  * @param[out] val log density to be set
  * @param[out] grad gradient to set
  * @param[out] hessian hessian to set
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
@@ -340,7 +351,7 @@ BS_PUBLIC int bs_log_density_gradient(const bs_model* m, bool propto,
 BS_PUBLIC int bs_log_density_hessian(const bs_model* m, bool propto,
                                      bool jacobian, const double* theta_unc,
                                      double* val, double* grad, double* hessian,
-                                     char** error_msg);
+                                     bs_error** err);
 
 /**
  * Calculate the log density and the product of the Hessian with the specified
@@ -367,15 +378,15 @@ BS_PUBLIC int bs_log_density_hessian(const bs_model* m, bool propto,
  * @param[in] vector vector to multiply Hessian by
  * @param[out] val log density to set
  * @param[out] hvp Hessian-vector to set
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  * in the underlying Stan code
  */
 BS_PUBLIC int bs_log_density_hessian_vector_product(
     const bs_model* m, bool propto, bool jacobian, const double* theta_unc,
-    const double* vector, double* val, double* hvp, char** error_msg);
+    const double* vector, double* val, double* hvp, bs_error** err);
 
 /**
  * Construct an PRNG object to be used in \link bs_param_constrain() \endlink.
@@ -383,11 +394,11 @@ BS_PUBLIC int bs_log_density_hessian_vector_product(
  * destructed for each thread.
  *
  * @param[in] seed seed for the RNG
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  */
-BS_PUBLIC bs_rng* bs_rng_construct(unsigned int seed, char** error_msg);
+BS_PUBLIC bs_rng* bs_rng_construct(unsigned int seed, bs_error** err);
 
 /**
  * Destruct an RNG object.
@@ -407,12 +418,12 @@ typedef void (*STREAM_CALLBACK)(const char* data, size_t size);
  * function will be guarded by a mutex, so it need not be thread safe. It must
  * never propagate an exception. Passing NULL will redirect printing back to
  * stdout.
- * @param[out] error_msg a pointer to a string that will be allocated if there
- * is an error. This must later be freed by calling \link bs_free_error_msg()
+ * @param[out] err a pointer to a struct that will be allocated if there
+ * is an error. This must later be freed by calling \link bs_free_error()
  * \endlink.
  * @return code 0 if successful and code -1 if there is an exception
  */
-BS_PUBLIC int bs_set_print_callback(STREAM_CALLBACK callback, char** error_msg);
+BS_PUBLIC int bs_set_print_callback(STREAM_CALLBACK callback, bs_error** err);
 
 #ifdef __cplusplus
 }
