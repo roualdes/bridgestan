@@ -45,13 +45,22 @@ double_array = array_ptr(dtype=ctypes.c_double, flags=("C_CONTIGUOUS"))
 writeable_double_array = array_ptr(
     dtype=ctypes.c_double, flags=("C_CONTIGUOUS", "WRITEABLE")
 )
-star_star_char = ctypes.POINTER(ctypes.c_char_p)
+err_ptr = ctypes.POINTER(ctypes.c_void_p)
 c_print_callback = ctypes.CFUNCTYPE(None, ctypes.POINTER(ctypes.c_char), ctypes.c_int)
 
 
 @c_print_callback
 def _print_callback(s, n):
     print(ctypes.string_at(s, n).decode("utf-8"), end="")
+
+
+class RejectedError(RuntimeError):
+    """Subclass of RuntimeError to signal rejections in Stan code. These are non-fatal and can be retried with different values"""
+
+    pass
+
+
+_exception_types = [RuntimeError, RejectedError, ValueError]
 
 
 class StanModel:
@@ -157,26 +166,31 @@ class StanModel:
         self._construct.argtypes = [
             ctypes.c_char_p,
             ctypes.c_uint,
-            star_star_char,
+            err_ptr,
         ]
 
-        self._free_error = self.stanlib.bs_free_error_msg
+        self._free_error = self.stanlib.bs_free_error
         self._free_error.restype = None
-        self._free_error.argtypes = [ctypes.c_char_p]
+        self._free_error.argtypes = [ctypes.c_void_p]
+
+        self._get_error_message = self.stanlib.bs_get_error_message
+        self._get_error_message.restype = ctypes.c_char_p
+        self._get_error_message.argtypes = [ctypes.c_void_p]
+
+        self._get_error_type = self.stanlib.bs_get_error_type
+        self._get_error_type.restype = ctypes.c_int  # really enum
+        self._get_error_type.argtypes = [ctypes.c_void_p]
 
         self._set_print_callback = self.stanlib.bs_set_print_callback
         self._set_print_callback.restype = None
-        self._set_print_callback.argtypes = [c_print_callback, star_star_char]
+        self._set_print_callback.argtypes = [c_print_callback, err_ptr]
         if capture_stan_prints:
             self._set_print_callback(_print_callback, None)
 
-        err = ctypes.c_char_p()
-        self.model = self._construct(
-            str.encode(self.data), self.seed, ctypes.byref(err)
-        )
+        err = ctypes.pointer(ctypes.c_void_p())
+        self.model = self._construct(str.encode(self.data), self.seed, err)
 
-        if not self.model:
-            raise self._handle_error(err, "bs_model_construct")
+        self._raise_for_error(not self.model, err)
 
         if self.model_version() != __version_info__:
             warnings.warn(
@@ -241,7 +255,7 @@ class StanModel:
             param_sized_array,
             writeable_double_array,
             ctypes.c_void_p,
-            star_star_char,
+            err_ptr,
         ]
 
         self._param_unconstrain = self.stanlib.bs_param_unconstrain
@@ -250,7 +264,7 @@ class StanModel:
             ctypes.c_void_p,
             double_array,
             param_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._param_unconstrain_json = self.stanlib.bs_param_unconstrain_json
@@ -259,7 +273,7 @@ class StanModel:
             ctypes.c_void_p,
             ctypes.c_char_p,
             param_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._param_initialize = self.stanlib.bs_param_initialize
@@ -272,7 +286,7 @@ class StanModel:
             ctypes.c_int,
             ctypes.c_bool,
             param_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._log_density = self.stanlib.bs_log_density
@@ -283,7 +297,7 @@ class StanModel:
             ctypes.c_bool,
             param_sized_array,
             ctypes.POINTER(ctypes.c_double),
-            star_star_char,
+            err_ptr,
         ]
 
         self._log_density_gradient = self.stanlib.bs_log_density_gradient
@@ -295,7 +309,7 @@ class StanModel:
             param_sized_array,
             ctypes.POINTER(ctypes.c_double),
             param_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._log_density_hessian = self.stanlib.bs_log_density_hessian
@@ -308,7 +322,7 @@ class StanModel:
             ctypes.POINTER(ctypes.c_double),
             param_sized_out_array,
             param_sqrd_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._log_density_hvp = self.stanlib.bs_log_density_hessian_vector_product
@@ -321,7 +335,7 @@ class StanModel:
             param_sized_array,
             ctypes.POINTER(ctypes.c_double),
             param_sized_out_array,
-            star_star_char,
+            err_ptr,
         ]
 
         self._destruct = self.stanlib.bs_model_destruct
@@ -468,7 +482,7 @@ class StanModel:
                 "Error: out must be same size as number of constrained parameters"
             )
 
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
 
         rc = self._param_constrain(
             self.model,
@@ -477,11 +491,11 @@ class StanModel:
             theta_unc,
             out,
             rng_ptr,
-            ctypes.byref(err),
+            err,
         )
 
-        if rc:
-            raise self._handle_error(err, "param_constrain")
+        self._raise_for_error(rc, err)
+
         return out
 
     def new_rng(self, seed) -> "StanRNG":
@@ -514,11 +528,10 @@ class StanModel:
         if out is None:
             out = np.zeros(shape=dims)
 
-        err = ctypes.c_char_p()
-        rc = self._param_unconstrain(self.model, theta, out, ctypes.byref(err))
+        err = ctypes.pointer(ctypes.c_void_p())
+        rc = self._param_unconstrain(self.model, theta, out, err)
 
-        if rc:
-            raise self._handle_error(err, "param_unconstrain")
+        self._raise_for_error(rc, err)
         return out
 
     def param_unconstrain_json(
@@ -549,10 +562,9 @@ class StanModel:
         if not isinstance(theta_json, str):
             theta_json = stanio.dump_stan_json(theta_json)
         chars = theta_json.encode("UTF-8")
-        err = ctypes.c_char_p()
-        rc = self._param_unconstrain_json(self.model, chars, out, ctypes.byref(err))
-        if rc:
-            raise self._handle_error(err, "param_unconstrain_json")
+        err = ctypes.pointer(ctypes.c_void_p())
+        rc = self._param_unconstrain_json(self.model, chars, out, err)
+        self._raise_for_error(rc, err)
         return out
 
     def param_initialize(
@@ -603,7 +615,7 @@ class StanModel:
             if not isinstance(theta_json, str):
                 theta_json = stanio.dump_stan_json(theta_json)
             chars = theta_json.encode("UTF-8")
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
         rc = self._param_initialize(
             self.model,
             chars,
@@ -612,10 +624,9 @@ class StanModel:
             max_tries,
             jacobian,
             out,
-            ctypes.byref(err),
+            err,
         )
-        if rc:
-            raise self._handle_error(err, "param_initialize")
+        self._raise_for_error(rc, err)
         return out
 
     def log_density(
@@ -639,17 +650,16 @@ class StanModel:
         :raises RuntimeError: If the C++ Stan model throws an exception.
         """
         lp = ctypes.c_double()
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
         rc = self._log_density(
             self.model,
             propto,
             jacobian,
             theta_unc,
             ctypes.byref(lp),
-            ctypes.byref(err),
+            err,
         )
-        if rc:
-            raise self._handle_error(err, "log_density")
+        self._raise_for_error(rc, err)
         return lp.value
 
     def log_density_gradient(
@@ -685,7 +695,7 @@ class StanModel:
             out = np.zeros(shape=dims)
 
         lp = ctypes.c_double()
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
 
         rc = self._log_density_gradient(
             self.model,
@@ -694,10 +704,9 @@ class StanModel:
             theta_unc,
             ctypes.byref(lp),
             out,
-            ctypes.byref(err),
+            err,
         )
-        if rc:
-            raise self._handle_error(err, "log_density_gradient")
+        self._raise_for_error(rc, err)
         return lp.value, out
 
     def log_density_hessian(
@@ -742,7 +751,7 @@ class StanModel:
             out_hess = np.zeros(shape=(dims, dims))
 
         lp = ctypes.c_double()
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
 
         rc = self._log_density_hessian(
             self.model,
@@ -752,10 +761,9 @@ class StanModel:
             ctypes.byref(lp),
             out_grad,
             out_hess,
-            ctypes.byref(err),
+            err,
         )
-        if rc:
-            raise self._handle_error(err, "log_density_hessian")
+        self._raise_for_error(rc, err)
         if isinstance(out_hess, np.ndarray):
             out_hess = out_hess.reshape(dims, dims)
         return lp.value, out_grad, out_hess
@@ -790,7 +798,7 @@ class StanModel:
         if out is None:
             out = np.zeros(shape=dims)
         lp = ctypes.c_double()
-        err = ctypes.c_char_p()
+        err = ctypes.pointer(ctypes.c_void_p())
 
         rc = self._log_density_hvp(
             self.model,
@@ -800,28 +808,23 @@ class StanModel:
             v,
             ctypes.byref(lp),
             out,
-            ctypes.byref(err),
+            err,
         )
-        if rc:
-            raise self._handle_error(err, "log_density_hessian_vector_product")
+        self._raise_for_error(rc, err)
 
         return lp.value, out
 
-    def _handle_error(self, err: ctypes.c_char_p, method: str) -> Exception:
-        """
-        Creates an exception based on a string from C++,
-        frees the string, and returns the exception.
-
-        :param err: A C string containing an error message, or nullptr.
-        :param method: The name of the method that threw the error.
-        :return: An exception based on the.
-        """
-        if err:
-            string = ctypes.string_at(err).decode("utf-8")
-            self._free_error(err)
-            return RuntimeError(string)
-
-        return RuntimeError(f"Unknown error in {method}. ")
+    def _raise_for_error(self, rc: int, err: err_ptr):
+        if rc != 0:
+            if err.contents:
+                msg = self._get_error_message(err.contents).decode("utf-8")
+                exception_type = self._get_error_type(err.contents)
+                self._free_error(err.contents)
+                # funny name because it gets shown to the user in tracebacks
+                CPlusPlusError = _exception_types[exception_type]
+                raise CPlusPlusError(msg)
+            else:
+                raise RuntimeError(f"Unknown error, function returned code {rc}")
 
     @classmethod
     def from_stan_file(
@@ -886,7 +889,7 @@ class StanRNG:
 
         construct = self.stanlib.bs_rng_construct
         construct.restype = ctypes.c_void_p
-        construct.argtypes = [ctypes.c_uint, star_star_char]
+        construct.argtypes = [ctypes.c_uint, err_ptr]
         self.ptr = construct(seed, None)
         self.seed = seed
 
