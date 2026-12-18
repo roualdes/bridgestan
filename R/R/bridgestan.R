@@ -65,18 +65,10 @@ StanModel <- R6::R6Class(
         as.character(data),
         as.integer(seed),
         ptr_out = raw(8),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         PACKAGE = private$lib_name
       )
-      if (all(ret$ptr_out == 0)) {
-        stop(handle_error(
-          private$lib_name,
-          ret$err_msg,
-          ret$err_ptr,
-          "construct"
-        ))
-      }
+      raise_for_error(private$lib_name, all(ret$ptr_out == 0), ret$err_ptr)
       private$model <- ret$ptr_out
 
       # pre-compute to avoid repeated work in bounds checks
@@ -235,20 +227,12 @@ StanModel <- R6::R6Class(
         )),
         rng = rng_ptr,
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
 
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "param_constrain"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       vars$theta
     },
     #' @description
@@ -274,19 +258,11 @@ StanModel <- R6::R6Class(
         as.double(theta),
         theta_unc = double(private$unc_dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "param_unconstrain"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       vars$theta_unc
     },
     #' @description
@@ -302,18 +278,10 @@ StanModel <- R6::R6Class(
         as.character(json),
         theta_unc = double(private$unc_dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "param_unconstrain_json"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       vars$theta_unc
     },
     #' @description
@@ -353,18 +321,10 @@ StanModel <- R6::R6Class(
         as.logical(jacobian),
         theta_unc = double(private$unc_dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "param_initialize"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       vars$theta_unc
     },
     #' @description
@@ -385,19 +345,11 @@ StanModel <- R6::R6Class(
         as.double(theta_unc),
         val = double(1),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "log_density"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       vars$val
     },
     #' @description
@@ -420,19 +372,11 @@ StanModel <- R6::R6Class(
         val = double(1),
         gradient = double(dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "log_density_gradient"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       list(val = vars$val, gradient = vars$gradient)
     },
     #' @description
@@ -456,19 +400,11 @@ StanModel <- R6::R6Class(
         gradient = double(dims),
         hess = double(dims * dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "log_density_hessian"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       list(
         val = vars$val,
         gradient = vars$gradient,
@@ -505,19 +441,11 @@ StanModel <- R6::R6Class(
         val = double(1),
         Hvp = double(dims),
         return_code = as.integer(0),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         NAOK = TRUE,
         PACKAGE = private$lib_name
       )
-      if (vars$return_code) {
-        stop(handle_error(
-          private$lib_name,
-          vars$err_msg,
-          vars$err_ptr,
-          "log_density_hessian_vector_product"
-        ))
-      }
+      raise_for_error(private$lib_name, vars$return_code, vars$err_ptr)
       list(val = vars$val, Hvp = vars$Hvp)
     }
   ),
@@ -537,20 +465,33 @@ StanModel <- R6::R6Class(
   ),
   cloneable = FALSE
 )
-#' Get and free the error message stored at the C++ pointer
+#' Signal an error if a BridgeStan call failed, freeing the C++ error object.
+#'
+#' If `return_code` is nonzero, this stops with a condition built from the
+#' error stored at the C++ pointer.
 #' @keywords internal
-handle_error <- function(lib_name, err_msg, err_ptr, function_name) {
-  if (all(err_ptr == 0)) {
-    return(paste("Unknown error in", function_name))
-  } else {
-    .C("bs_free_error_msg_R", as.raw(err_ptr), PACKAGE = lib_name)
-    if (getOption("warning.length") < nchar(err_msg)) {
-      warning(
-        "BridgeStan error message too long to fully display. Consider increasing options(warning.length)"
-      )
-    }
-    return(err_msg)
+raise_for_error <- function(lib_name, return_code, err_ptr) {
+  if (!return_code) {
+    return(invisible(NULL))
   }
+  if (all(err_ptr == 0)) {
+    stop(paste("Unknown error, function returned code", return_code))
+  }
+  msg <- .C(
+    "bs_get_error_message_R",
+    as.raw(err_ptr),
+    err_msg = as.character(""),
+    PACKAGE = lib_name
+  )$err_msg
+  .C("bs_free_error_R", as.raw(err_ptr), PACKAGE = lib_name)
+
+  if (getOption("warning.length") < nchar(msg)) {
+    warning(
+      "BridgeStan error message too long to fully display. Consider increasing options(warning.length)"
+    )
+  }
+
+  stop(msg)
 }
 
 #' StanRNG
@@ -573,21 +514,12 @@ StanRNG <- R6::R6Class(
         "bs_rng_construct_R",
         as.integer(seed),
         ptr_out = raw(8),
-        err_msg = as.character(""),
         err_ptr = raw(8),
         PACKAGE = private$lib_name
       )
 
-      if (all(vars$ptr_out == 0)) {
-        stop(handle_error(
-          "construct_rng",
-          vars$err_msg,
-          vars$err_ptr,
-          private$lib_name
-        ))
-      } else {
-        self$ptr <- vars$ptr_out
-      }
+      raise_for_error(private$lib_name, all(vars$ptr_out == 0), vars$err_ptr)
+      self$ptr <- vars$ptr_out
     },
     ptr = NA
   ),
